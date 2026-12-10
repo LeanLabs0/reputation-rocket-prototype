@@ -45,6 +45,10 @@ vm.runInNewContext([
   'interviewStepAlreadyAnswered',
   'interviewRatingGated',
   'interviewOption',
+  'interviewStepAsk',
+  'interviewShuffledIds',
+  'interviewOrderedOptions',
+  'interviewProgress',
   'interviewTapLines',
   'interviewTextAnswer',
   'interviewKeepDrafts',
@@ -71,7 +75,7 @@ const SAMPLE = {
 test('eimmigration runs the V3 interview: taps, the 5-star question, stars with no Skip, then the open questions', () => {
   assert.equal(cfg.version, 3);
   assert.deepEqual(plain(cfg.steps.map((s) => s.id)), [
-    'orgType', 'before', 'services', 'fiveStar', 'rating', 'result', 'gains', 'advice', 'improve',
+    'orgType', 'before', 'services', 'fiveStar', 'rating', 'result', 'difference', 'change', 'advice', 'improve',
   ]);
   const stars = step('rating');
   assert.equal(stars.type, 'stars');
@@ -82,14 +86,26 @@ test('eimmigration runs the V3 interview: taps, the 5-star question, stars with 
   assert.equal(cfg.lowRating.below, 5);
   ['orgType', 'before', 'services'].forEach((id) => assert.ok(step(id).promptLabel, `${id} needs a promptLabel`));
   assert.ok(step('services').min >= 1 && !step('services').skip, 'what they use it for is required');
-  // A short switch answer gets quick detail taps instead of a typed follow-up.
+  // Viv 12/02: org gets an Other, the switch question is one question, then
+  // one shuffled pick for the biggest difference and a typed follow-up on it.
+  assert.ok(step('orgType').ownWords, 'the org question offers Something else');
+  assert.equal(step('result').ask, 'What made you switch to eimmigration?');
   assert.equal(step('result').followUp, undefined);
-  const gains = step('gains');
-  assert.equal(gains.type, 'multi');
-  assert.deepEqual(plain(gains.onlyIfShort), { step: 'result', minWords: 8 });
-  assert.equal(gains.promptLabel, 'What got better');
-  assert.ok(gains.skip && gains.ownWords && gains.max === 3);
-  gains.options.forEach((o) => assert.ok(o.phrase && !/best|amazing|game|seamless/i.test(o.phrase), o.id));
+  const diff = step('difference');
+  assert.equal(diff.type, 'single');
+  assert.ok(diff.shuffle && diff.skip && diff.ownWords);
+  assert.equal(diff.promptLabel, 'What got better', 'the writer already reads this label');
+  assert.equal(diff.skipBelowRating, 5);
+  assert.deepEqual(plain(diff.options.map((o) => o.id)), ['implementation', 'service', 'training', 'data']);
+  diff.options.forEach((o) => {
+    assert.ok(o.phrase && !/best|amazing|game|seamless/i.test(o.phrase), o.id);
+    assert.match(o.followAsk, /\?/, `${o.id} needs its own follow-up question`);
+  });
+  const change = step('change');
+  assert.equal(change.type, 'text');
+  assert.equal(change.askFromPick, 'difference');
+  assert.equal(change.followUp.minWords, 8);
+  assert.equal(change.followUp.skipLabel, "That's it");
   assert.equal(step('improve').skipLabel, 'Nothing to add');
   assert.match(cfg.lowRating.saved, /reach out/);
   assert.match(cfg.lowRating.savedDeclined, /nothing will be posted/i);
@@ -128,68 +144,81 @@ test('under 5 is held back; 5 and a missing rating are not', () => {
   assert.equal(fns.interviewRatingGated(3, { below: 5 }), false, 'no gate, no hold');
 });
 
-test('the detail taps show only after a short or skipped switch answer', () => {
-  const gains = step('gains');
-  assert.equal(fns.interviewStepSkipped(gains, { result: 'eimmigration is better' }), false);
-  assert.equal(fns.interviewStepSkipped(gains, { result: '' }), false);
-  assert.equal(fns.interviewStepSkipped(gains, {}), false);
-  assert.equal(fns.interviewStepSkipped(gains, { result: SAMPLE.result }), true);
-  // An unhappy customer is not asked what got better; a 5, a yes, or no rating yet still is.
-  assert.equal(gains.skipBelowRating, 5);
-  assert.equal(fns.interviewStepSkipped(gains, { fiveStar: 'no', rating: 3, result: 'support is slow' }), true);
-  assert.equal(fns.interviewStepSkipped(gains, { fiveStar: 'no', rating: 4, result: 'support is slow' }), true);
-  assert.equal(fns.interviewStepSkipped(gains, { fiveStar: 'no', rating: 1, result: '' }), true);
-  assert.equal(fns.interviewStepSkipped(gains, { fiveStar: 'no', rating: 5, result: 'it is fine' }), false);
-  assert.equal(fns.interviewStepSkipped(gains, { fiveStar: 'yes', rating: 5, result: 'it is fine' }), false);
-  assert.equal(fns.interviewStepSkipped(gains, { result: 'it is fine' }), false);
-  // A long answer stays skipped for a 5. The rating rule must not bring that question back.
-  assert.equal(fns.interviewStepSkipped(gains, { rating: 5, result: SAMPLE.result }), true);
-  // Only this step opts in. The switch, advice, and improve questions still run under 5.
-  assert.equal(fns.interviewStepSkipped(step('result'), { rating: 3, result: 'short' }), false);
-  assert.equal(fns.interviewStepSkipped(step('advice'), { rating: 3, result: 'short' }), false);
-  assert.equal(fns.interviewStepSkipped(step('improve'), { rating: 1 }), false);
-  assert.equal(fns.interviewStepSkipped(step('rating'), { fiveStar: 'no', rating: 3 }), false);
-  // A floor that is not a whole number from 2 to 5 does not hide the question.
-  assert.equal(fns.interviewStepSkipped(
-    { skipBelowRating: 9, onlyIfShort: { step: 'result', minWords: 8 } },
-    { rating: 5, result: 'it is fine' },
-  ), false);
-  assert.equal(fns.interviewStepSkipped(
-    { skipBelowRating: 'five' },
-    { rating: 3, result: 'support is slow' },
-  ), false);
-  assert.equal(fns.interviewStepSkipped(
-    { skipBelowRating: 4 },
-    { rating: 4, result: 'it is fine' },
-  ), false);
-  assert.equal(fns.interviewStepSkipped(
-    { skipBelowRating: 4 },
-    { rating: 3, result: 'it is fine' },
-  ), true);
-  // A word minimum that is not a number still means 8.
-  assert.equal(fns.interviewStepSkipped(
-    { onlyIfShort: { step: 'result', minWords: 'eight' } },
-    { result: SAMPLE.result },
-  ), true);
-  assert.equal(fns.interviewStepSkipped(
-    { onlyIfShort: { step: 'result' } },
-    { result: 'too short' },
-  ), false);
-  // Steps without the rule are unchanged.
-  assert.equal(fns.interviewStepSkipped(step('rating'), { fiveStar: 'yes' }), true);
-  assert.equal(fns.interviewStepSkipped(step('advice'), { result: 'short' }), false);
-  // Their picks reach the writer as a tapped line, own words included.
+test('the difference pick is asked at 5 stars, and the follow-up question follows the pick', () => {
+  const diff = step('difference');
+  const change = step('change');
+  assert.equal(fns.interviewStepSkipped(diff, { fiveStar: 'yes', rating: 5 }), false);
+  assert.equal(fns.interviewStepSkipped(diff, { result: SAMPLE.result, rating: 5 }), false, 'a long switch answer still gets the pick');
+  assert.equal(fns.interviewStepSkipped(diff, { fiveStar: 'no', rating: 4 }), true);
+  assert.equal(fns.interviewStepSkipped(diff, { fiveStar: 'no', rating: 2 }), true);
+  // The typed follow-up is asked of everyone, unhappy customers included.
+  assert.equal(fns.interviewStepSkipped(change, { fiveStar: 'no', rating: 2 }), false);
+  assert.equal(fns.interviewStepSkipped(change, { rating: 5 }), false);
+
+  const training = diff.options.find((o) => o.id === 'training');
+  assert.equal(fns.interviewStepAsk(cfg, change, { difference: 'training' }), training.followAsk);
+  assert.equal(fns.interviewStepAsk(cfg, change, { difference: null, differenceOther: 'Fewer late nights' }), change.ask);
+  assert.equal(fns.interviewStepAsk(cfg, change, {}), change.ask);
+  assert.equal(fns.interviewStepAsk(cfg, change, { difference: 'not-an-option' }), change.ask);
+  // A first system is not a switch.
+  assert.match(fns.interviewStepAsk(cfg, step('result'), { before: 'first' }), /start using eimmigration/);
+  assert.match(fns.interviewStepAsk(cfg, diff, { before: 'first' }), /started using eimmigration/);
+  assert.match(fns.interviewStepAsk(cfg, change, { before: 'first' }), /started using eimmigration/);
+  assert.equal(fns.interviewStepAsk(cfg, change, { before: 'first', difference: 'data' }), diff.options.find((o) => o.id === 'data').followAsk);
+  assert.equal(fns.interviewStepAsk(cfg, step('result'), { before: 'docketwise' }), step('result').ask);
+  assert.equal(fns.interviewStepAsk(cfg, step('advice'), SAMPLE), step('advice').ask);
+
+  // Their pick reaches the writer as the tapped line it already knows.
   const prompt = fns.buildInterviewWriterPrompt(cfg, {
-    ...SAMPLE, result: 'eimmigration is better', gains: ['intake', 'form-errors'], gainsOther: 'Our paralegals stopped working late',
+    ...SAMPLE, difference: 'training', change: 'New paralegals are working cases in their first week.',
   });
-  assert.ok(prompt.includes('- What got better: client intake is faster; fewer errors on forms; (own words) Our paralegals stopped working late'), prompt);
+  assert.ok(prompt.includes('- What got better: training and onboarding are easier'), prompt);
+  assert.ok(prompt.includes(`Q: ${training.followAsk}`), prompt);
+  assert.ok(prompt.includes('A: New paralegals are working cases in their first week.'), prompt);
+  const own = fns.buildInterviewWriterPrompt(cfg, { ...SAMPLE, difference: null, differenceOther: 'Our paralegals stopped working late' });
+  assert.ok(own.includes('- What got better: (own words) Our paralegals stopped working late'), own);
   assert.doesNotMatch(fns.buildInterviewWriterPrompt(cfg, SAMPLE), /What got better/);
+});
+
+test('the difference options are shuffled once per visit and keep that order on reload', () => {
+  const diff = step('difference');
+  const ids = diff.options.map((o) => o.id);
+  let seq = [0.1, 0.9, 0.4];
+  const rand = () => seq.shift();
+  const first = plain(fns.interviewOrderedOptions(diff, null, rand));
+  assert.deepEqual([...first.order].sort(), [...ids].sort());
+  assert.deepEqual(first.options.map((o) => o.id), first.order);
+  const again = plain(fns.interviewOrderedOptions(diff, first.order, () => 0));
+  assert.deepEqual(again.order, first.order, 'a saved order is reused');
+  const stale = plain(fns.interviewOrderedOptions(diff, ['implementation', 'gone'], () => 0));
+  assert.deepEqual([...stale.order].sort(), [...ids].sort(), 'a stale order is replaced');
+  // Steps without shuffle keep the config order and save nothing.
+  const fixed = plain(fns.interviewOrderedOptions(step('before'), null, () => 0));
+  assert.equal(fixed.order, null);
+  assert.deepEqual(fixed.options.map((o) => o.id), plain(step('before').options.map((o) => o.id)));
+  // Every option can land first.
+  const seen = new Set();
+  for (let k = 0; k < 4; k++) seen.add(fns.interviewShuffledIds(ids, () => (k + 0.5) / 4.0001)[0]);
+  assert.ok(seen.size >= 2);
+  assert.deepEqual(plain(fns.interviewShuffledIds([], Math.random)), []);
+});
+
+test('the chat progress bar counts only the questions this customer gets', () => {
+  const total = (answers) => fns.interviewProgress(cfg, answers, 0).total;
+  assert.equal(total({}), 10, 'nothing answered yet');
+  assert.equal(total({ fiveStar: 'yes', rating: 5 }), 9, 'a yes to 5 stars drops the star question');
+  assert.equal(total({ fiveStar: 'no', rating: 3 }), 9, 'under 5 drops the difference pick');
+  const idx = cfg.steps.findIndex((s) => s.id === 'change');
+  const at = plain(fns.interviewProgress(cfg, { fiveStar: 'yes', rating: 5 }, idx));
+  assert.deepEqual(at, { done: 6, total: 9 });
+  assert.deepEqual(plain(fns.interviewProgress(cfg, { fiveStar: 'yes', rating: 5 }, cfg.steps.length)), { done: 9, total: 9 });
+  assert.match(extractFunction('runInterviewStep'), /renderInterviewProgress/);
 });
 
 test('a visit already past a question is not asked it again, and a leftover follow-up is not glued on', () => {
   assert.equal(fns.interviewStepAlreadyAnswered(step('advice'), { advice: 'Tell them to switch.' }, {}), true);
   assert.equal(fns.interviewStepAlreadyAnswered(step('advice'), { advice: '' }, {}), true);
-  assert.equal(fns.interviewStepAlreadyAnswered(step('gains'), { gains: [] }, {}), true);
+  assert.equal(fns.interviewStepAlreadyAnswered(step('difference'), { difference: null }, {}), true);
   assert.equal(fns.interviewStepAlreadyAnswered(step('advice'), {}, {}), false);
   assert.equal(fns.interviewStepAlreadyAnswered(step('advice'), { advice: 'kept' }, { advice: 'still typing' }), false);
   // Stars keep their own resume rule, so an under-5 can still offer the reach-out.

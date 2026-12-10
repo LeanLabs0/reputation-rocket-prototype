@@ -41,7 +41,7 @@ window.CLIENT_CONFIG = {
     },
     steps: [
       {
-        id: "orgType", type: "single", skip: true, promptLabel: "Who they are",
+        id: "orgType", type: "single", skip: true, ownWords: true, promptLabel: "Who they are",
         ask: "Thanks for helping other teams find the right immigration software. First, which best describes your organization?",
         options: [
           { id: "nonprofit", label: "Nonprofit immigration legal services", phrase: "a nonprofit immigration legal services team" },
@@ -89,26 +89,47 @@ window.CLIENT_CONFIG = {
         ask: "How would you rate your overall experience with eimmigration? (1 being poor, 5 being excellent)"
       },
       {
+        // Viv's 12/02 Loom: people skim the second half of "what made you
+        // switch, and what has changed". So the switch is its own question,
+        // then one pick for the biggest difference, then a typed follow-up on
+        // that pick so the review has a second answer in their own words.
         id: "result", type: "text", skipLabel: "Skip",
-        ask: "What made you switch, and what has changed for your team since? An example or a number helps."
+        ask: "What made you switch to eimmigration?",
+        askIf: [
+          { when: { before: "first" }, ask: "What made you start using eimmigration?" }
+        ]
       },
       {
-        // Only after a short or skipped switch answer, and only once they are
-        // at 5 stars. A lower rating is not asked what got better.
-        id: "gains", type: "multi", max: 3, skip: true, ownWords: true,
-        onlyIfShort: { step: "result", minWords: 8 },
+        // Shuffled per visit so quick clickers don't all pick the first one
+        // and end up with look-alike reviews. Not asked under 5 stars.
+        id: "difference", type: "single", skip: true, ownWords: true, shuffle: true,
         skipBelowRating: 5,
         promptLabel: "What got better",
-        ask: "Got it. What's better for your team since you started using eimmigration? Pick any that fit.",
+        ask: "What's the biggest difference for your team since you switched?",
+        askIf: [
+          { when: { before: "first" }, ask: "What's the biggest difference for your team since you started using eimmigration?" }
+        ],
         options: [
-          { id: "intake", label: "Client intake is faster", phrase: "client intake is faster" },
-          { id: "retyping", label: "Less re-typing of client info", phrase: "less re-typing of client info" },
-          { id: "form-errors", label: "Fewer errors on forms", phrase: "fewer errors on forms" },
-          { id: "deadlines", label: "Easier to stay on top of deadlines", phrase: "staying on top of deadlines is easier" },
-          { id: "client-updates", label: "Easier to keep clients updated", phrase: "keeping clients updated is easier" },
-          { id: "reporting", label: "Reporting takes less time", phrase: "reporting takes less time" },
-          { id: "time", label: "We save time every week", phrase: "we save time every week" }
+          { id: "implementation", label: "Quick implementation", phrase: "implementation was quick", followAsk: "How quick was it, and what helped? An example or a number helps." },
+          { id: "service", label: "Better customer service", phrase: "customer service is better", followAsk: "What has customer service helped your team with? An example helps." },
+          { id: "training", label: "Easier training and onboarding", phrase: "training and onboarding are easier", followAsk: "How has training and onboarding changed for your team? An example or a number helps." },
+          { id: "data", label: "Easy data transfer", phrase: "moving our data over was easy", followAsk: "How did moving your data over go? An example or a number helps." }
         ]
+      },
+      {
+        // The typed half of the pick above. Its question follows the pick
+        // (askFromPick); own words, a skip or under 5 stars get the plain ask.
+        id: "change", type: "text", skipLabel: "Skip",
+        askFromPick: "difference",
+        ask: "What has changed for your team since you switched? An example or a number helps.",
+        askIf: [
+          { when: { before: "first" }, ask: "What has changed for your team since you started using eimmigration? An example or a number helps." }
+        ],
+        followUp: {
+          minWords: 8,
+          ask: "Thanks! Could you add one more sentence? It helps another team picture it.",
+          skipLabel: "That's it"
+        }
       },
       {
         id: "advice", type: "text", skipLabel: "Skip",

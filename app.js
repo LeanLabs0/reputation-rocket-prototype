@@ -1570,10 +1570,11 @@ function isInterviewV3() {
 
 function ensureInterviewState() {
   if (!interviewState || typeof interviewState !== 'object') {
-    interviewState = { step: 0, answers: {}, partial: {}, pending: '', done: false, writerSessionId: '' };
+    interviewState = { step: 0, answers: {}, partial: {}, order: {}, pending: '', done: false, writerSessionId: '' };
   }
   if (!interviewState.answers || typeof interviewState.answers !== 'object') interviewState.answers = {};
   if (!interviewState.partial || typeof interviewState.partial !== 'object') interviewState.partial = {};
+  if (!interviewState.order || typeof interviewState.order !== 'object') interviewState.order = {};
   return interviewState;
 }
 
@@ -1684,6 +1685,74 @@ function interviewOption(step, id) {
   return options.find((o) => o && o.id === id) || null;
 }
 
+/**
+ * The question as this customer sees it. askFromPick: the id of an earlier
+ * single-pick step whose picked option carries its own followAsk. askIf: a
+ * list of { when: { stepId: value }, ask }, first full match wins. Anything
+ * else is the plain ask, so a skip or own words never leave a question blank.
+ */
+function interviewStepAsk(cfg, step, answers) {
+  const a = answers || {};
+  const steps = (cfg && cfg.steps) || [];
+  const from = step && step.askFromPick;
+  if (from) {
+    const source = steps.find((s) => s && s.id === from);
+    const picked = source ? interviewOption(source, a[from]) : null;
+    const follow = picked && String(picked.followAsk || '').trim();
+    if (follow) return follow;
+  }
+  const rules = step && Array.isArray(step.askIf) ? step.askIf : [];
+  for (const rule of rules) {
+    const when = rule && rule.when && typeof rule.when === 'object' ? rule.when : null;
+    const keys = when ? Object.keys(when) : [];
+    if (keys.length && rule.ask && keys.every((key) => a[key] === when[key])) return String(rule.ask);
+  }
+  return String((step && step.ask) || '');
+}
+
+/** Option ids in a fresh random order (Fisher-Yates). rand is injectable for tests. */
+function interviewShuffledIds(ids, rand = Math.random) {
+  const out = Array.isArray(ids) ? ids.slice() : [];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/**
+ * The options in the order this visit shows them. shuffle: true keeps one
+ * saved order per visit, so a reload does not reshuffle under their finger.
+ * A saved order that no longer matches the options is thrown away.
+ */
+function interviewOrderedOptions(step, savedOrder, rand) {
+  const options = step && Array.isArray(step.options) ? step.options.filter(Boolean) : [];
+  if (!step || !step.shuffle || options.length < 2) return { options, order: null };
+  const ids = options.map((o) => o.id);
+  const saved = Array.isArray(savedOrder) ? savedOrder : null;
+  const valid = saved && saved.length === ids.length && ids.every((id) => saved.includes(id));
+  const order = valid ? saved.slice() : interviewShuffledIds(ids, rand);
+  return { options: order.map((id) => options.find((o) => o.id === id)), order };
+}
+
+/**
+ * How far through the questions they are: { done, total }. Counts only the
+ * questions this customer gets with what they answered so far, so the bar
+ * can shrink by one when a yes to 5 stars drops the star question.
+ */
+function interviewProgress(cfg, answers, index) {
+  const steps = (cfg && cfg.steps) || [];
+  const at = Math.max(0, Math.min(Number.isInteger(index) ? index : 0, steps.length));
+  let done = 0;
+  let total = 0;
+  steps.forEach((s, i) => {
+    if (interviewStepSkipped(s, answers)) return;
+    total += 1;
+    if (i < at) done += 1;
+  });
+  return { done, total };
+}
+
 /** Their taps as the phrases a draft may use: one "label: value" line per tap step they answered. */
 function interviewTapLines(cfg, answers) {
   const a = answers || {};
@@ -1746,7 +1815,7 @@ function buildInterviewWriterPrompt(cfg, answers) {
   else lines.push('- (nothing tapped)');
   lines.push('', 'THEIR WORDS');
   ((cfg && cfg.steps) || []).filter((s) => s.type === 'text').forEach((s) => {
-    lines.push(`Q: ${interviewOneLine(s.ask)}`, `A: ${interviewTextAnswer(s, a)}`);
+    lines.push(`Q: ${interviewOneLine(interviewStepAsk(cfg, s, a))}`, `A: ${interviewTextAnswer(s, a)}`);
   });
   return lines.join('\n');
 }
@@ -1765,7 +1834,7 @@ function buildInterviewNegativeFlag(cfg, answers, lead) {
   const reach = (low.options || []).find((o) => o && o.id === a.reachOut);
   if (reach) responses.push({ question: 'May we reach out?', answer: reach.label });
   steps.filter((s) => s.type === 'text').forEach((s) => {
-    responses.push({ question: interviewOneLine(s.ask), answer: interviewTextAnswer(s, a) });
+    responses.push({ question: interviewOneLine(interviewStepAsk(cfg, s, a)), answer: interviewTextAnswer(s, a) });
   });
   const taps = interviewTapLines(cfg, a);
   if (taps.length) responses.push({ question: 'Their taps', answer: taps.join(' | ') });
@@ -1887,8 +1956,14 @@ function interviewChip(label, multi, attrs, onClick) {
 function renderInterviewChoices(step, multi) {
   setInterviewInputMode('choices');
   const st = ensureInterviewState();
-  const box = interviewChoiceBox(step.ask);
+  const box = interviewChoiceBox(interviewStepAsk(interviewConfig(), step, st.answers));
   const picked = new Set();
+  if (!st.order || typeof st.order !== 'object') st.order = {};
+  const ordered = interviewOrderedOptions(step, st.order[step.id]);
+  if (ordered.order) {
+    st.order[step.id] = ordered.order;
+    saveSession();
+  }
   const max = multi ? step.max || Infinity : 1;
   const min = step.min == null ? 1 : step.min;
   const grid = interviewEl('div', { class: 'interview-chip-grid' });
@@ -1927,7 +2002,7 @@ function renderInterviewChoices(step, multi) {
     nextInterviewStep();
   };
 
-  (step.options || []).forEach((o) => {
+  ordered.options.forEach((o) => {
     grid.appendChild(interviewChip(o.label, multi, { 'data-option': o.id }, (chip) => {
       if (!multi) {
         submit([o.id], '');
@@ -2109,11 +2184,34 @@ function finishInterviewText(text, label) {
   nextInterviewStep();
 }
 
+/** The thin bar at the top of the chat. Viv (12/02): the chat is where they spend their time. */
+function renderInterviewProgress(cfg, answers, index) {
+  const container = document.querySelector('#screen-chat .chat-container');
+  const header = container && container.querySelector('.chat-header');
+  if (!container || !header) return;
+  let bar = document.getElementById('interview-progress');
+  if (!bar) {
+    bar = interviewEl('div', {
+      id: 'interview-progress', class: 'interview-progress', role: 'progressbar',
+      'aria-label': 'Questions answered', 'aria-valuemin': '0',
+    }, [interviewEl('div', { class: 'interview-progress-fill' })]);
+    header.insertAdjacentElement('afterend', bar);
+  }
+  const { done, total } = interviewProgress(cfg, answers, index);
+  const pct = total ? Math.round((Math.min(done, total) / total) * 100) : 100;
+  bar.setAttribute('aria-valuemax', String(total));
+  bar.setAttribute('aria-valuenow', String(Math.min(done, total)));
+  bar.setAttribute('aria-valuetext', total ? `${Math.min(done, total)} of ${total} questions answered` : 'Done');
+  const fill = bar.querySelector('.interview-progress-fill');
+  if (fill) fill.style.width = `${pct}%`;
+}
+
 async function runInterviewStep(index) {
   const cfg = interviewConfig();
   const st = ensureInterviewState();
   st.step = index;
   const step = cfg.steps[index];
+  renderInterviewProgress(cfg, st.answers, index);
   if (!step) {
     finishInterview();
     return;
@@ -2149,7 +2247,7 @@ async function runInterviewStep(index) {
   // they already gave in the box instead of gluing it onto the next reply.
   if (step.type === 'text' && st.partial[step.id] && !step.followUp) {
     const kept = String(st.partial[step.id]);
-    await interviewAsk(step.ask);
+    await interviewAsk(interviewStepAsk(cfg, step, st.answers));
     renderInterviewText(step, false);
     const input = $('#chat-input');
     if (input) {
@@ -2158,7 +2256,7 @@ async function runInterviewStep(index) {
     }
     return;
   }
-  await interviewAsk(step.ask);
+  await interviewAsk(interviewStepAsk(cfg, step, st.answers));
   if (step.type === 'multi') renderInterviewChoices(step, true);
   else if (step.type === 'single') renderInterviewChoices(step, false);
   else if (step.type === 'stars') renderInterviewStars(step);
