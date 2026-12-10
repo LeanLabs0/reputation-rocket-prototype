@@ -3896,6 +3896,22 @@ body.rr-directory {
 /* ── V3 interview choices (CLIENT_CONFIG.interview) ──
    The choices sit inside the chat, right under their question, lined up with
    the agent bubble, and scroll with it. */
+/* V3 interview: thin progress bar under the chat header (Viv, 12/02). */
+.interview-progress {
+  height: 4px;
+  background: var(--ll-purple-tint-light);
+  overflow: hidden;
+}
+.interview-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--ll-purple);
+  transition: width 0.4s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .interview-progress-fill { transition: none; }
+}
+
 .interview-choices {
   flex-shrink: 0;
   min-width: 0;
