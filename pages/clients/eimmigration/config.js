@@ -27,6 +27,10 @@ window.CLIENT_CONFIG = {
   // would not publish 5 stars always gives a number.
   interview: {
     version: 3,
+    // Kevin, 12/14: fuller answers without wearing people out. At most one
+    // extra ask per customer: the probe on the opener, or the nudge on
+    // "change", never both.
+    maxExtraAsks: 1,
     writingMessage: "Thank you! Give me a few seconds to put your drafts together.",
     lowRating: {
       below: 5,
@@ -41,8 +45,27 @@ window.CLIENT_CONFIG = {
     },
     steps: [
       {
+        // Kevin, 12/14 sync: open with the story so people type more, then
+        // the taps. It comes before "used before", so it can't switch between
+        // "switched" and "started using": "chose" fits both. probe: when the
+        // answer is under skipAtWords, the probe agent reads it and asks ONE
+        // follow-up aimed at what's missing (before, now, or a detail). If the
+        // agent fails or is slow, answers under fallbackBelowWords get
+        // fallbackAsk instead. A skipped opener is not asked again.
+        id: "result", type: "text", skipLabel: "Skip",
+        ask: "Thanks for helping other teams find the right immigration software. To start, tell me the story of why your team chose eimmigration and how it's going.",
+        probe: {
+          agent: "reputation-rocket-probe",
+          skipAtWords: 40,
+          fallbackBelowWords: 15,
+          fallbackAsk: "Thanks! Could you tell me a bit more? What was it like before, and what's different now?",
+          timeoutMs: 4000,
+          skipLabel: "That's it"
+        }
+      },
+      {
         id: "orgType", type: "single", skip: true, ownWords: true, promptLabel: "Who they are",
-        ask: "Thanks for helping other teams find the right immigration software. First, which best describes your organization?",
+        ask: "Thanks! Which best describes your organization?",
         options: [
           { id: "nonprofit", label: "Nonprofit immigration legal services", phrase: "a nonprofit immigration legal services team" },
           { id: "solo", label: "Solo immigration attorney", phrase: "a solo immigration practice" },
@@ -87,17 +110,6 @@ window.CLIENT_CONFIG = {
       {
         id: "rating", type: "stars", skipIf: { fiveStar: "yes" }, skipValue: 5,
         ask: "How would you rate your overall experience with eimmigration? (1 being poor, 5 being excellent)"
-      },
-      {
-        // Viv's 12/02 Loom: people skim the second half of "what made you
-        // switch, and what has changed". So the switch is its own question,
-        // then one pick for the biggest difference, then a typed follow-up on
-        // that pick so the review has a second answer in their own words.
-        id: "result", type: "text", skipLabel: "Skip",
-        ask: "What made you switch to eimmigration?",
-        askIf: [
-          { when: { before: "first" }, ask: "What made you start using eimmigration?" }
-        ]
       },
       {
         // Shuffled per visit so quick clickers don't all pick the first one
