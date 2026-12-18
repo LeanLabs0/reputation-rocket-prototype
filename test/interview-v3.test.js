@@ -53,6 +53,8 @@ vm.runInNewContext([
   'interviewTextAnswer',
   'interviewKeepDrafts',
   'interviewExtraAskAllowed',
+  'interviewProbeMax',
+  'interviewProbeAsked',
   'interviewProbeNeeded',
   'interviewParseProbe',
   'interviewProbeFallback',
@@ -106,7 +108,9 @@ test('eimmigration runs the V3 interview: the story first, then taps, the 5-star
   assert.equal(probe.fallbackBelowWords, 15);
   assert.match(probe.fallbackAsk, /\?$/);
   assert.ok(probe.timeoutMs > 0 && probe.timeoutMs <= 5000, 'a slow agent never stalls the chat');
-  assert.equal(cfg.maxExtraAsks, 1, 'one extra ask per customer at most');
+  assert.equal(probe.maxAsks, 3, 'Ralph 12/18: up to three follow-ups on the story');
+  assert.equal(probe.skipLabel, "That's it", 'they can always stop');
+  assert.equal(cfg.maxExtraAsks, 6, 'three on the story plus three on change, no more');
   assert.match(step('orgType').ask, /which best describes your organization/i);
   const diff = step('difference');
   assert.equal(diff.type, 'single');
@@ -121,8 +125,13 @@ test('eimmigration runs the V3 interview: the story first, then taps, the 5-star
   const change = step('change');
   assert.equal(change.type, 'text');
   assert.equal(change.askFromPick, 'difference');
-  assert.equal(change.followUp.minWords, 8);
-  assert.equal(change.followUp.skipLabel, "That's it");
+  assert.equal(change.followUp, undefined, 'the probe replaces the fixed nudge on change too');
+  assert.equal(change.probe.agent, 'reputation-rocket-probe');
+  assert.equal(change.probe.maxAsks, 3);
+  assert.equal(change.probe.skipLabel, "That's it");
+  assert.match(change.probe.fallbackAsk, /\?$/);
+  assert.ok(change.probe.timeoutMs > 0 && change.probe.timeoutMs <= 5000);
+  ['advice', 'improve'].forEach((id) => assert.ok(!step(id).probe && !step(id).followUp, `${id} stays one-shot`));
   assert.equal(step('improve').skipLabel, 'Nothing to add');
   assert.match(cfg.lowRating.saved, /reach out/);
   assert.match(cfg.lowRating.savedDeclined, /nothing will be posted/i);
@@ -590,7 +599,7 @@ test('a portal save keeps the interview block and does not add it to other clien
   assert.equal('interview' in other, false);
 });
 
-test('thin answers: the probe only reads short typed answers, and one extra ask is the cap', () => {
+test('thin answers: the probe only reads short first answers, three follow-ups a step, six a visit', () => {
   const probe = step('result').probe;
   assert.equal(fns.interviewProbeNeeded(probe, ''), false, 'a skip is never asked again');
   assert.equal(fns.interviewProbeNeeded(probe, 'better'), true);
@@ -600,7 +609,14 @@ test('thin answers: the probe only reads short typed answers, and one extra ask 
   assert.equal(fns.interviewProbeNeeded({}, 'word '.repeat(39)), true, 'no skipAtWords means 40');
 
   assert.equal(fns.interviewExtraAskAllowed(cfg, { extraAsks: [] }), true);
-  assert.equal(fns.interviewExtraAskAllowed(cfg, { extraAsks: ['result'] }), false);
+  assert.equal(fns.interviewExtraAskAllowed(cfg, { extraAsks: ['result', 'result', 'result', 'change', 'change'] }), true);
+  assert.equal(fns.interviewExtraAskAllowed(cfg, { extraAsks: ['result', 'result', 'result', 'change', 'change', 'change'] }), false);
+
+  assert.equal(fns.interviewProbeMax(probe), 3);
+  assert.equal(fns.interviewProbeMax({}), 1, 'no maxAsks means one follow-up');
+  assert.equal(fns.interviewProbeMax({ maxAsks: 'lots' }), 1);
+  assert.deepEqual(plain(fns.interviewProbeAsked({ probeAsked: { result: ['A?', 'B?'] } }, step('result'))), ['A?', 'B?']);
+  assert.deepEqual(plain(fns.interviewProbeAsked({}, step('result'))), []);
   assert.equal(fns.interviewExtraAskAllowed({}, { extraAsks: ['a', 'b', 'c'] }), true, 'clients without a cap keep every nudge');
   assert.equal(fns.interviewExtraAskAllowed({ maxExtraAsks: 'one' }, { extraAsks: ['a'] }), true, 'a typo is no cap, not a block');
 });
@@ -628,9 +644,21 @@ test('thin answers: the fixed fallback only covers very short answers, and reloa
 
   assert.equal(fns.interviewProbePrompt('Tell me the story?', 'We were on\nspreadsheets'), 'QUESTION: Tell me the story?\nANSWER: We were on spreadsheets',
     'one line each, so an answer cannot add a fake QUESTION line');
+  assert.equal(fns.interviewProbePrompt('Tell me the story?', 'better. easier', ['What is different now?', 'What was it\nlike before?']),
+    'QUESTION: Tell me the story?\nASKED: What is different now?\nASKED: What was it like before?\nANSWER: better. easier',
+    'the agent sees what it already asked, so it never repeats itself');
 
   const result = step('result');
   assert.equal(fns.interviewFollowUpAsk(result, { followAsk: { result: 'What was it like before?' } }), 'What was it like before?');
   assert.equal(fns.interviewFollowUpAsk(result, { followAsk: {} }), '', 'probe still thinking: no question to repeat');
-  assert.equal(fns.interviewFollowUpAsk(step('change'), { followAsk: {} }), step('change').followUp.ask);
+  assert.equal(fns.interviewFollowUpAsk(step('change'), { followAsk: {} }), '', 'change has no fixed nudge any more');
+
+  // The loop itself: a reply to a follow-up always goes back to the agent,
+  // only the first follow-up has the fixed fallback, and no question repeats.
+  const finish = extractFunction('finishInterviewText');
+  assert.match(finish, /isFollowUp \|\| interviewProbeNeeded/);
+  assert.match(finish, /delete st\.followAsk\[step\.id\]/, 'a reload while the agent thinks moves on');
+  const run = extractFunction('interviewRunProbe');
+  assert.match(run, /prior\.length \? '' : interviewProbeFallback/);
+  assert.match(run, /prior\.includes\(question\) \? ''/);
 });

@@ -1570,13 +1570,14 @@ function isInterviewV3() {
 
 function ensureInterviewState() {
   if (!interviewState || typeof interviewState !== 'object') {
-    interviewState = { step: 0, answers: {}, partial: {}, order: {}, followAsk: {}, extraAsks: [], pending: '', done: false, writerSessionId: '' };
+    interviewState = { step: 0, answers: {}, partial: {}, order: {}, followAsk: {}, probeAsked: {}, extraAsks: [], pending: '', done: false, writerSessionId: '' };
   }
   if (!interviewState.answers || typeof interviewState.answers !== 'object') interviewState.answers = {};
   if (!interviewState.partial || typeof interviewState.partial !== 'object') interviewState.partial = {};
   if (!interviewState.order || typeof interviewState.order !== 'object') interviewState.order = {};
   if (!interviewState.followAsk || typeof interviewState.followAsk !== 'object') interviewState.followAsk = {};
   if (!Array.isArray(interviewState.extraAsks)) interviewState.extraAsks = [];
+  if (!interviewState.probeAsked || typeof interviewState.probeAsked !== 'object') interviewState.probeAsked = {};
   return interviewState;
 }
 
@@ -1661,10 +1662,11 @@ function interviewComposeTextAnswer(partial, text, isFollowUp) {
   return interviewJoinFollowUp(isFollowUp ? partial : '', text);
 }
 
-// Thin answers (Kevin, 12/14 sync). A customer who types very little gets a
-// review that reads robotic. maxExtraAsks caps the extra questions one visit
-// can get (the probe on the opener, or a step's short-answer nudge), so
-// fuller answers never cost a customer who is ready to move on.
+// Thin answers (Kevin, 12/14 sync; Ralph, 12/18). A customer who types very
+// little gets a review that reads robotic, so a step with a probe keeps
+// asking about what is missing, up to probe.maxAsks follow-ups, with "That's
+// it" always there. maxExtraAsks caps the extra questions one whole visit can
+// get, so a customer who is ready to move on is never trapped.
 const INTERVIEW_PROBE_AGENT = 'reputation-rocket-probe';
 
 /** True while this visit can still get an extra ask. No cap set means no cap. */
@@ -1673,6 +1675,18 @@ function interviewExtraAskAllowed(cfg, st) {
   if (!Number.isInteger(max) || max < 0) return true;
   const used = st && Array.isArray(st.extraAsks) ? st.extraAsks.length : 0;
   return used < max;
+}
+
+/** Follow-ups one step's probe may ask (default 1). */
+function interviewProbeMax(probe) {
+  const max = Number(probe && probe.maxAsks);
+  return Number.isInteger(max) && max >= 0 ? max : 1;
+}
+
+/** The follow-ups this step's probe already asked, in order. */
+function interviewProbeAsked(st, step) {
+  const list = st && st.probeAsked && step ? st.probeAsked[step.id] : null;
+  return Array.isArray(list) ? list : [];
 }
 
 /** The probe only reads a typed answer under skipAtWords (default 40). Long answers never wait on it. */
@@ -1716,9 +1730,12 @@ function interviewProbeFallback(probe, text) {
   return ask && interviewWordCount(text) < limit ? ask : '';
 }
 
-/** What the probe reads: the question as asked and their answer, one line each. */
-function interviewProbePrompt(question, text) {
-  return `QUESTION: ${interviewOneLine(question)}\nANSWER: ${interviewOneLine(text)}`;
+/** What the probe reads: the question, the follow-ups already asked, and everything they typed so far. */
+function interviewProbePrompt(question, text, asked) {
+  const lines = [`QUESTION: ${interviewOneLine(question)}`];
+  for (const q of Array.isArray(asked) ? asked : []) lines.push(`ASKED: ${interviewOneLine(q)}`);
+  lines.push(`ANSWER: ${interviewOneLine(text)}`);
+  return lines.join('\n');
 }
 
 /** The follow-up for a half-answered step: the probe's question, else the step's own nudge. */
@@ -1728,8 +1745,13 @@ function interviewFollowUpAsk(step, st) {
   return (step && step.followUp && step.followUp.ask) || '';
 }
 
-/** Ask the probe agent. Resolves to a question or '' (move on); never throws. */
-async function interviewRunProbe(cfg, step, text) {
+/**
+ * Ask the probe agent. Resolves to a question or '' (move on); never throws.
+ * The fixed fallback only covers the first follow-up: after that, a slow or
+ * failed agent means they have given enough.
+ */
+async function interviewRunProbe(cfg, step, text, asked) {
+  const prior = Array.isArray(asked) ? asked : [];
   const probe = step.probe;
   const ms = Number(probe.timeoutMs) > 0 ? Number(probe.timeoutMs) : 4000;
   const controller = new AbortController();
@@ -1742,7 +1764,7 @@ async function interviewRunProbe(cfg, step, text) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prompt: interviewProbePrompt(interviewStepAsk(cfg, step, ensureInterviewState().answers), text),
+        prompt: interviewProbePrompt(interviewStepAsk(cfg, step, ensureInterviewState().answers), text, prior),
         agent: probe.agent || INTERVIEW_PROBE_AGENT,
         session_id: crypto.randomUUID(),
         config: { client_name: L.client_name },
@@ -1759,7 +1781,9 @@ async function interviewRunProbe(cfg, step, text) {
     clearTimeout(timer);
     showTypingIndicator(false);
   }
-  return question === null ? interviewProbeFallback(probe, text) : question;
+  if (question === null) return prior.length ? '' : interviewProbeFallback(probe, text);
+  // Never ask the same follow-up twice.
+  return prior.includes(question) ? '' : question;
 }
 
 /**
@@ -2274,38 +2298,58 @@ function finishInterviewText(text, label) {
   setInterviewInputMode('none');
   interviewUserSay(label || text);
   const cfg = interviewConfig();
-  const followUp = step.followUp;
-  const minWords = followUp && followUp.minWords == null ? 8 : followUp && followUp.minWords;
-  const canAsk = !isFollowUp && text && interviewExtraAskAllowed(cfg, st);
-  if (canAsk && interviewProbeNeeded(step.probe, text)) {
-    st.partial[step.id] = text;
-    saveSession();
-    interviewRunProbe(cfg, step, text).then(async (question) => {
-      if (question) {
-        st.followAsk[step.id] = question;
-        st.extraAsks.push(step.id);
-        saveSession();
-        await interviewAsk(question);
-        renderInterviewText(step, true);
-        return;
-      }
-      delete st.partial[step.id];
-      st.answers[step.id] = interviewComposeTextAnswer('', text, false);
-      nextInterviewStep();
-    });
+  const first = st.partial[step.id];
+  const sofar = isFollowUp ? interviewJoinFollowUp(first, text) : text;
+  const commit = () => {
+    delete st.partial[step.id];
+    delete st.followAsk[step.id];
+    st.answers[step.id] = interviewComposeTextAnswer(sofar, '', true);
+    nextInterviewStep();
+  };
+  // "That's it" or a skip: keep what they gave and move on.
+  if (!text) {
+    commit();
     return;
   }
-  if (canAsk && followUp && interviewWordCount(text) < minWords) {
+  const probe = step.probe;
+  if (probe) {
+    const asked = interviewProbeAsked(st, step);
+    const roomLeft = asked.length < interviewProbeMax(probe) && interviewExtraAskAllowed(cfg, st);
+    // The first answer goes to the agent only when it is short. A reply to
+    // a follow-up always does, so the agent decides when the story is full.
+    if (roomLeft && (isFollowUp || interviewProbeNeeded(probe, text))) {
+      // No follow-up is pending while the agent thinks, so a reload here
+      // keeps what they typed and moves on.
+      st.partial[step.id] = sofar;
+      delete st.followAsk[step.id];
+      saveSession();
+      interviewRunProbe(cfg, step, sofar, asked).then(async (question) => {
+        if (question) {
+          st.followAsk[step.id] = question;
+          st.probeAsked[step.id] = asked.concat(question);
+          st.extraAsks.push(step.id);
+          saveSession();
+          await interviewAsk(question);
+          renderInterviewText(step, true);
+          return;
+        }
+        commit();
+      });
+      return;
+    }
+    commit();
+    return;
+  }
+  const followUp = step.followUp;
+  const minWords = followUp && followUp.minWords == null ? 8 : followUp && followUp.minWords;
+  if (!isFollowUp && followUp && interviewExtraAskAllowed(cfg, st) && interviewWordCount(text) < minWords) {
     st.partial[step.id] = text;
     st.extraAsks.push(step.id);
     saveSession();
     interviewAsk(followUp.ask).then(() => renderInterviewText(step, true));
     return;
   }
-  const first = st.partial[step.id];
-  delete st.partial[step.id];
-  st.answers[step.id] = interviewComposeTextAnswer(first, text, isFollowUp);
-  nextInterviewStep();
+  commit();
 }
 
 /** The thin bar at the top of the chat. Viv (12/02): the chat is where they spend their time. */
