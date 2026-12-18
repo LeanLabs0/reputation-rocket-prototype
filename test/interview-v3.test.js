@@ -107,7 +107,7 @@ test('eimmigration runs the V3 interview: the story first, then taps, the 5-star
   assert.equal(probe.skipAtWords, 40);
   assert.equal(probe.fallbackBelowWords, 15);
   assert.match(probe.fallbackAsk, /\?$/);
-  assert.ok(probe.timeoutMs > 0 && probe.timeoutMs <= 5000, 'a slow agent never stalls the chat');
+  assert.ok(probe.timeoutMs > 0 && probe.timeoutMs <= 8000, 'a slow agent never stalls the chat (follow-up checks read more, so up to 8s)');
   assert.equal(probe.maxAsks, 3, 'Ralph 12/18: up to three follow-ups on the story');
   assert.equal(probe.skipLabel, "That's it", 'they can always stop');
   assert.equal(cfg.maxExtraAsks, 6, 'three on the story plus three on change, no more');
@@ -130,7 +130,7 @@ test('eimmigration runs the V3 interview: the story first, then taps, the 5-star
   assert.equal(change.probe.maxAsks, 3);
   assert.equal(change.probe.skipLabel, "That's it");
   assert.match(change.probe.fallbackAsk, /\?$/);
-  assert.ok(change.probe.timeoutMs > 0 && change.probe.timeoutMs <= 5000);
+  assert.ok(change.probe.timeoutMs > 0 && change.probe.timeoutMs <= 8000);
   ['advice', 'improve'].forEach((id) => assert.ok(!step(id).probe && !step(id).followUp, `${id} stays one-shot`));
   assert.equal(step('improve').skipLabel, 'Nothing to add');
   assert.match(cfg.lowRating.saved, /reach out/);

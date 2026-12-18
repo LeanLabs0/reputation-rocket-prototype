@@ -60,7 +60,7 @@ window.CLIENT_CONFIG = {
           skipAtWords: 40,
           fallbackBelowWords: 15,
           fallbackAsk: "Thanks! Could you tell me a bit more? What was it like before, and what's different now?",
-          timeoutMs: 4000,
+          timeoutMs: 7000,
           maxAsks: 3,
           skipLabel: "That's it"
         }
@@ -145,7 +145,7 @@ window.CLIENT_CONFIG = {
           skipAtWords: 25,
           fallbackBelowWords: 8,
           fallbackAsk: "Thanks! Could you share one example of that?",
-          timeoutMs: 4000,
+          timeoutMs: 7000,
           maxAsks: 3,
           skipLabel: "That's it"
         }
