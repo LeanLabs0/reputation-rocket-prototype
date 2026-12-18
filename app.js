@@ -1570,11 +1570,13 @@ function isInterviewV3() {
 
 function ensureInterviewState() {
   if (!interviewState || typeof interviewState !== 'object') {
-    interviewState = { step: 0, answers: {}, partial: {}, order: {}, pending: '', done: false, writerSessionId: '' };
+    interviewState = { step: 0, answers: {}, partial: {}, order: {}, followAsk: {}, extraAsks: [], pending: '', done: false, writerSessionId: '' };
   }
   if (!interviewState.answers || typeof interviewState.answers !== 'object') interviewState.answers = {};
   if (!interviewState.partial || typeof interviewState.partial !== 'object') interviewState.partial = {};
   if (!interviewState.order || typeof interviewState.order !== 'object') interviewState.order = {};
+  if (!interviewState.followAsk || typeof interviewState.followAsk !== 'object') interviewState.followAsk = {};
+  if (!Array.isArray(interviewState.extraAsks)) interviewState.extraAsks = [];
   return interviewState;
 }
 
@@ -1657,6 +1659,107 @@ function interviewJoinFollowUp(first, second) {
 /** A follow-up stays a second sentence. Any other reply replaces a leftover partial. */
 function interviewComposeTextAnswer(partial, text, isFollowUp) {
   return interviewJoinFollowUp(isFollowUp ? partial : '', text);
+}
+
+// Thin answers (Kevin, 12/14 sync). A customer who types very little gets a
+// review that reads robotic. maxExtraAsks caps the extra questions one visit
+// can get (the probe on the opener, or a step's short-answer nudge), so
+// fuller answers never cost a customer who is ready to move on.
+const INTERVIEW_PROBE_AGENT = 'reputation-rocket-probe';
+
+/** True while this visit can still get an extra ask. No cap set means no cap. */
+function interviewExtraAskAllowed(cfg, st) {
+  const max = Number(cfg && cfg.maxExtraAsks);
+  if (!Number.isInteger(max) || max < 0) return true;
+  const used = st && Array.isArray(st.extraAsks) ? st.extraAsks.length : 0;
+  return used < max;
+}
+
+/** The probe only reads a typed answer under skipAtWords (default 40). Long answers never wait on it. */
+function interviewProbeNeeded(probe, text) {
+  if (!probe || typeof probe !== 'object') return false;
+  const words = interviewWordCount(text);
+  if (!words) return false;
+  const at = Number(probe.skipAtWords);
+  return words < (Number.isFinite(at) && at > 0 ? at : 40);
+}
+
+/**
+ * The probe agent's reply: a question to ask, '' when the answer is enough,
+ * or null when the reply is unusable (then the fixed fallback decides). A
+ * question has to be one short line ending in "?" so a confused reply never
+ * reaches the customer.
+ */
+function interviewParseProbe(raw) {
+  const match = String(raw || '').match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  let data;
+  try {
+    data = JSON.parse(match[0]);
+  } catch (e) {
+    return null;
+  }
+  if (!data || typeof data !== 'object') return null;
+  if (data.enough === true) return '';
+  if (data.enough !== false || typeof data.question !== 'string') return null;
+  if (/[\r\n]/.test(data.question.trim())) return null;
+  const q = interviewOneLine(data.question, 400);
+  if (!q.endsWith('?') || q.length > 220 || interviewWordCount(q) > 30) return null;
+  return q;
+}
+
+/** The fixed question when the agent fails or is slow: only for answers under fallbackBelowWords (default 15). */
+function interviewProbeFallback(probe, text) {
+  const below = Number(probe && probe.fallbackBelowWords);
+  const limit = Number.isFinite(below) && below > 0 ? below : 15;
+  const ask = String((probe && probe.fallbackAsk) || '').trim();
+  return ask && interviewWordCount(text) < limit ? ask : '';
+}
+
+/** What the probe reads: the question as asked and their answer, one line each. */
+function interviewProbePrompt(question, text) {
+  return `QUESTION: ${interviewOneLine(question)}\nANSWER: ${interviewOneLine(text)}`;
+}
+
+/** The follow-up for a half-answered step: the probe's question, else the step's own nudge. */
+function interviewFollowUpAsk(step, st) {
+  const asked = st && st.followAsk && step ? st.followAsk[step.id] : '';
+  if (asked) return String(asked);
+  return (step && step.followUp && step.followUp.ask) || '';
+}
+
+/** Ask the probe agent. Resolves to a question or '' (move on); never throws. */
+async function interviewRunProbe(cfg, step, text) {
+  const probe = step.probe;
+  const ms = Number(probe.timeoutMs) > 0 ? Number(probe.timeoutMs) : 4000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  let question = null;
+  showTypingIndicator(true);
+  try {
+    const L = getLeadFieldsForApi();
+    const res = await fetch(CONFIG.API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: interviewProbePrompt(interviewStepAsk(cfg, step, ensureInterviewState().answers), text),
+        agent: probe.agent || INTERVIEW_PROBE_AGENT,
+        session_id: crypto.randomUUID(),
+        config: { client_name: L.client_name },
+      }),
+      signal: controller.signal,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      question = interviewParseProbe(data && data.result);
+    }
+  } catch (e) {
+    question = null;
+  } finally {
+    clearTimeout(timer);
+    showTypingIndicator(false);
+  }
+  return question === null ? interviewProbeFallback(probe, text) : question;
 }
 
 /**
@@ -2130,7 +2233,7 @@ async function runInterviewLowRating() {
 function renderInterviewText(step, isFollowUp) {
   setInterviewInputMode('text');
   const skipLabel = isFollowUp
-    ? (step.followUp && step.followUp.skipLabel) || "That's it"
+    ? (step.followUp && step.followUp.skipLabel) || (step.probe && step.probe.skipLabel) || "That's it"
     : step.skipLabel || 'Skip';
   interviewTextStep = {
     step,
@@ -2170,10 +2273,31 @@ function finishInterviewText(text, label) {
   }
   setInterviewInputMode('none');
   interviewUserSay(label || text);
+  const cfg = interviewConfig();
   const followUp = step.followUp;
   const minWords = followUp && followUp.minWords == null ? 8 : followUp && followUp.minWords;
-  if (followUp && !isFollowUp && text && interviewWordCount(text) < minWords) {
+  const canAsk = !isFollowUp && text && interviewExtraAskAllowed(cfg, st);
+  if (canAsk && interviewProbeNeeded(step.probe, text)) {
     st.partial[step.id] = text;
+    saveSession();
+    interviewRunProbe(cfg, step, text).then(async (question) => {
+      if (question) {
+        st.followAsk[step.id] = question;
+        st.extraAsks.push(step.id);
+        saveSession();
+        await interviewAsk(question);
+        renderInterviewText(step, true);
+        return;
+      }
+      delete st.partial[step.id];
+      st.answers[step.id] = interviewComposeTextAnswer('', text, false);
+      nextInterviewStep();
+    });
+    return;
+  }
+  if (canAsk && followUp && interviewWordCount(text) < minWords) {
+    st.partial[step.id] = text;
+    st.extraAsks.push(step.id);
     saveSession();
     interviewAsk(followUp.ask).then(() => renderInterviewText(step, true));
     return;
@@ -2237,10 +2361,19 @@ async function runInterviewStep(index) {
     return;
   }
   saveSession();
-  // A reload during the follow-up picks up at the follow-up.
-  if (step.type === 'text' && step.followUp && st.partial[step.id]) {
-    await interviewAsk(step.followUp.ask);
-    renderInterviewText(step, true);
+  // A reload during the follow-up picks up at the follow-up. A reload while
+  // the probe was still thinking keeps what they typed and moves on.
+  if (step.type === 'text' && (step.followUp || step.probe) && st.partial[step.id]) {
+    const ask = interviewFollowUpAsk(step, st);
+    if (ask) {
+      await interviewAsk(ask);
+      renderInterviewText(step, true);
+      return;
+    }
+    st.answers[step.id] = interviewComposeTextAnswer('', st.partial[step.id], false);
+    delete st.partial[step.id];
+    saveSession();
+    runInterviewStep(index + 1);
     return;
   }
   // The typed follow-up was replaced by detail taps. Keep the short answer

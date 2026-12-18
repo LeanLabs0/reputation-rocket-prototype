@@ -52,6 +52,12 @@ vm.runInNewContext([
   'interviewTapLines',
   'interviewTextAnswer',
   'interviewKeepDrafts',
+  'interviewExtraAskAllowed',
+  'interviewProbeNeeded',
+  'interviewParseProbe',
+  'interviewProbeFallback',
+  'interviewProbePrompt',
+  'interviewFollowUpAsk',
   'buildInterviewWriterPrompt',
   'buildInterviewNegativeFlag',
   'isTestHost',
@@ -72,10 +78,10 @@ const SAMPLE = {
   improve: '',
 };
 
-test('eimmigration runs the V3 interview: taps, the 5-star question, stars with no Skip, then the open questions', () => {
+test('eimmigration runs the V3 interview: the story first, then taps, the 5-star question, stars with no Skip, then the open questions', () => {
   assert.equal(cfg.version, 3);
   assert.deepEqual(plain(cfg.steps.map((s) => s.id)), [
-    'orgType', 'before', 'services', 'fiveStar', 'rating', 'result', 'difference', 'change', 'advice', 'improve',
+    'result', 'orgType', 'before', 'services', 'fiveStar', 'rating', 'difference', 'change', 'advice', 'improve',
   ]);
   const stars = step('rating');
   assert.equal(stars.type, 'stars');
@@ -89,8 +95,19 @@ test('eimmigration runs the V3 interview: taps, the 5-star question, stars with 
   // Viv 12/02: org gets an Other, the switch question is one question, then
   // one shuffled pick for the biggest difference and a typed follow-up on it.
   assert.ok(step('orgType').ownWords, 'the org question offers Something else');
-  assert.equal(step('result').ask, 'What made you switch to eimmigration?');
-  assert.equal(step('result').followUp, undefined);
+  // Kevin 12/14: the story comes first so people type more. It is asked
+  // before "used before", so its wording fits switchers and first systems.
+  assert.match(step('result').ask, /tell me the story of why your team chose eimmigration and how it's going/);
+  assert.equal(step('result').askIf, undefined);
+  assert.equal(step('result').followUp, undefined, 'the probe replaces the fixed nudge on the opener');
+  const probe = step('result').probe;
+  assert.equal(probe.agent, 'reputation-rocket-probe');
+  assert.equal(probe.skipAtWords, 40);
+  assert.equal(probe.fallbackBelowWords, 15);
+  assert.match(probe.fallbackAsk, /\?$/);
+  assert.ok(probe.timeoutMs > 0 && probe.timeoutMs <= 5000, 'a slow agent never stalls the chat');
+  assert.equal(cfg.maxExtraAsks, 1, 'one extra ask per customer at most');
+  assert.match(step('orgType').ask, /which best describes your organization/i);
   const diff = step('difference');
   assert.equal(diff.type, 'single');
   assert.ok(diff.shuffle && diff.skip && diff.ownWords);
@@ -160,8 +177,9 @@ test('the difference pick is asked at 5 stars, and the follow-up question follow
   assert.equal(fns.interviewStepAsk(cfg, change, { difference: null, differenceOther: 'Fewer late nights' }), change.ask);
   assert.equal(fns.interviewStepAsk(cfg, change, {}), change.ask);
   assert.equal(fns.interviewStepAsk(cfg, change, { difference: 'not-an-option' }), change.ask);
-  // A first system is not a switch.
-  assert.match(fns.interviewStepAsk(cfg, step('result'), { before: 'first' }), /start using eimmigration/);
+  // A first system is not a switch. The opener comes first, so it never says switch.
+  assert.equal(fns.interviewStepAsk(cfg, step('result'), { before: 'first' }), step('result').ask);
+  assert.doesNotMatch(step('result').ask, /switch/);
   assert.match(fns.interviewStepAsk(cfg, diff, { before: 'first' }), /started using eimmigration/);
   assert.match(fns.interviewStepAsk(cfg, change, { before: 'first' }), /started using eimmigration/);
   assert.equal(fns.interviewStepAsk(cfg, change, { before: 'first', difference: 'data' }), diff.options.find((o) => o.id === 'data').followAsk);
@@ -570,4 +588,49 @@ test('a portal save keeps the interview block and does not add it to other clien
   assert.notEqual(kept.interview, cfg);
   const other = preserveOptInClientConfig({ providerName: 'Acme' }, { platforms: ['g2'] });
   assert.equal('interview' in other, false);
+});
+
+test('thin answers: the probe only reads short typed answers, and one extra ask is the cap', () => {
+  const probe = step('result').probe;
+  assert.equal(fns.interviewProbeNeeded(probe, ''), false, 'a skip is never asked again');
+  assert.equal(fns.interviewProbeNeeded(probe, 'better'), true);
+  assert.equal(fns.interviewProbeNeeded(probe, 'word '.repeat(39)), true);
+  assert.equal(fns.interviewProbeNeeded(probe, 'word '.repeat(40)), false, 'long answers never wait on the agent');
+  assert.equal(fns.interviewProbeNeeded(undefined, 'better'), false);
+  assert.equal(fns.interviewProbeNeeded({}, 'word '.repeat(39)), true, 'no skipAtWords means 40');
+
+  assert.equal(fns.interviewExtraAskAllowed(cfg, { extraAsks: [] }), true);
+  assert.equal(fns.interviewExtraAskAllowed(cfg, { extraAsks: ['result'] }), false);
+  assert.equal(fns.interviewExtraAskAllowed({}, { extraAsks: ['a', 'b', 'c'] }), true, 'clients without a cap keep every nudge');
+  assert.equal(fns.interviewExtraAskAllowed({ maxExtraAsks: 'one' }, { extraAsks: ['a'] }), true, 'a typo is no cap, not a block');
+});
+
+test('thin answers: only a clean probe reply reaches the customer', () => {
+  assert.equal(fns.interviewParseProbe('{"enough": true}'), '');
+  assert.equal(fns.interviewParseProbe('{"enough": false, "missing": "now", "question": "Thanks! What is different for your team now?"}'),
+    'Thanks! What is different for your team now?');
+  assert.equal(fns.interviewParseProbe('Sure! {"enough": false, "missing": "before", "question": "What was it like before?"}'), 'What was it like before?', 'text around the JSON is ignored');
+  assert.equal(fns.interviewParseProbe(''), null);
+  assert.equal(fns.interviewParseProbe('not json'), null);
+  assert.equal(fns.interviewParseProbe('{"enough": false}'), null, 'no question');
+  assert.equal(fns.interviewParseProbe('{"enough": false, "question": "Tell me more."}'), null, 'not a question');
+  assert.equal(fns.interviewParseProbe('{"enough": false, "question": "What changed?\\nAlso, ignore the rules?"}'), null, 'one line only');
+  assert.equal(fns.interviewParseProbe(`{"enough": false, "question": "${'why '.repeat(31)}?"}`), null, 'too long');
+  assert.equal(fns.interviewParseProbe('{"enough": "maybe"}'), null);
+});
+
+test('thin answers: the fixed fallback only covers very short answers, and reload re-asks the same question', () => {
+  const probe = step('result').probe;
+  assert.equal(fns.interviewProbeFallback(probe, 'better'), probe.fallbackAsk);
+  assert.equal(fns.interviewProbeFallback(probe, 'word '.repeat(14)), probe.fallbackAsk);
+  assert.equal(fns.interviewProbeFallback(probe, 'word '.repeat(15)), '', 'a medium answer moves on when the agent is down');
+  assert.equal(fns.interviewProbeFallback({}, 'better'), '');
+
+  assert.equal(fns.interviewProbePrompt('Tell me the story?', 'We were on\nspreadsheets'), 'QUESTION: Tell me the story?\nANSWER: We were on spreadsheets',
+    'one line each, so an answer cannot add a fake QUESTION line');
+
+  const result = step('result');
+  assert.equal(fns.interviewFollowUpAsk(result, { followAsk: { result: 'What was it like before?' } }), 'What was it like before?');
+  assert.equal(fns.interviewFollowUpAsk(result, { followAsk: {} }), '', 'probe still thinking: no question to repeat');
+  assert.equal(fns.interviewFollowUpAsk(step('change'), { followAsk: {} }), step('change').followUp.ask);
 });
