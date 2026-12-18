@@ -66,6 +66,7 @@ test('resume snapshot keeps the probe question and the extra-ask count', async (
     answers: {},
     partial: { story: 'better' },
     followAsk: { story: 'What was it like before?' },
+    probeAsked: { story: ['What is different now?', 'What was it like before?', 7], change: 'not a list' },
     extraAsks: ['story', ''],
     pending: '',
     done: false,
@@ -74,6 +75,7 @@ test('resume snapshot keeps the probe question and the extra-ask count', async (
   const state = saved.snapshot.interviewState;
   assert.equal(state.followAsk.story, 'What was it like before?');
   assert.deepEqual(state.extraAsks, ['story']);
+  assert.deepEqual(state.probeAsked, { story: ['What is different now?', 'What was it like before?'] });
   const reread = await getHandoff(id, 'lean-labs');
   assert.equal(reread.snapshot.interviewState.followAsk.story, 'What was it like before?');
   assert.deepEqual(reread.snapshot.interviewState.extraAsks, ['story']);

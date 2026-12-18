@@ -27,10 +27,10 @@ window.CLIENT_CONFIG = {
   // would not publish 5 stars always gives a number.
   interview: {
     version: 3,
-    // Kevin, 12/14: fuller answers without wearing people out. At most one
-    // extra ask per customer: the probe on the opener, or the nudge on
-    // "change", never both.
-    maxExtraAsks: 1,
+    // Ralph, 12/18: no thin answers. The opener and "change" each get up to
+    // three follow-ups from the probe, with "That's it" always there. This
+    // caps the whole visit at those six.
+    maxExtraAsks: 6,
     writingMessage: "Thank you! Give me a few seconds to put your drafts together.",
     lowRating: {
       below: 5,
@@ -48,10 +48,11 @@ window.CLIENT_CONFIG = {
         // Kevin, 12/14 sync: open with the story so people type more, then
         // the taps. It comes before "used before", so it can't switch between
         // "switched" and "started using": "chose" fits both. probe: when the
-        // answer is under skipAtWords, the probe agent reads it and asks ONE
-        // follow-up aimed at what's missing (before, now, or a detail). If the
-        // agent fails or is slow, answers under fallbackBelowWords get
-        // fallbackAsk instead. A skipped opener is not asked again.
+        // first answer is under skipAtWords, the probe agent reads it and asks
+        // about what's missing (before, now, or a detail), then reads each
+        // reply, up to maxAsks follow-ups. If the agent fails or is slow on
+        // the first one, answers under fallbackBelowWords get fallbackAsk.
+        // A skipped opener is not asked again.
         id: "result", type: "text", skipLabel: "Skip",
         ask: "Thanks for helping other teams find the right immigration software. To start, tell me the story of why your team chose eimmigration and how it's going.",
         probe: {
@@ -59,7 +60,8 @@ window.CLIENT_CONFIG = {
           skipAtWords: 40,
           fallbackBelowWords: 15,
           fallbackAsk: "Thanks! Could you tell me a bit more? What was it like before, and what's different now?",
-          timeoutMs: 4000,
+          timeoutMs: 7000,
+          maxAsks: 3,
           skipLabel: "That's it"
         }
       },
@@ -137,9 +139,14 @@ window.CLIENT_CONFIG = {
         askIf: [
           { when: { before: "first" }, ask: "What has changed for your team since you started using eimmigration? An example or a number helps." }
         ],
-        followUp: {
-          minWords: 8,
-          ask: "Thanks! Could you add one more sentence? It helps another team picture it.",
+        // Same probe as the opener: it asks for the change plus one example.
+        probe: {
+          agent: "reputation-rocket-probe",
+          skipAtWords: 25,
+          fallbackBelowWords: 8,
+          fallbackAsk: "Thanks! Could you share one example of that?",
+          timeoutMs: 7000,
+          maxAsks: 3,
           skipLabel: "That's it"
         }
       },
