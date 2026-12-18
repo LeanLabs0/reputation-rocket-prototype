@@ -58,6 +58,27 @@ test('guest save stays unclaimed until the client opens the link', async () => {
   assert.equal(peeked.snapshot.chatHistory.length, 2);
 });
 
+test('resume snapshot keeps the probe question and the extra-ask count', async () => {
+  const id = token();
+  const snap = guestSnapshot('interview');
+  snap.interviewState = {
+    step: 0,
+    answers: {},
+    partial: { story: 'better' },
+    followAsk: { story: 'What was it like before?', __proto__x: 5 },
+    extraAsks: ['story', '', 7],
+    pending: '',
+    done: false,
+  };
+  const saved = await saveHandoff({ token: id, clientSlug: 'lean-labs', role: 'guest', snapshot: snap });
+  const state = saved.snapshot.interviewState;
+  assert.equal(state.followAsk.story, 'What was it like before?');
+  assert.deepEqual(state.extraAsks, ['story']);
+  const reread = await getHandoff(id, 'lean-labs');
+  assert.equal(reread.snapshot.interviewState.followAsk.story, 'What was it like before?');
+  assert.deepEqual(reread.snapshot.interviewState.extraAsks, ['story']);
+});
+
 test('claim locks the operator out and lets the client keep saving', async () => {
   const id = token();
   await saveHandoff({
