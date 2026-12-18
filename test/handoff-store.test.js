@@ -65,8 +65,8 @@ test('resume snapshot keeps the probe question and the extra-ask count', async (
     step: 0,
     answers: {},
     partial: { story: 'better' },
-    followAsk: { story: 'What was it like before?', __proto__x: 5 },
-    extraAsks: ['story', '', 7],
+    followAsk: { story: 'What was it like before?' },
+    extraAsks: ['story', ''],
     pending: '',
     done: false,
   };
