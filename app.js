@@ -2252,6 +2252,16 @@ async function runInterviewLowRating() {
   revealInterviewChoices(box);
 }
 
+// Kevin 12/22: a client can drop the Skip / "That's it" button so customers
+// just answer. noSkip on the step hides it on the question; noSkip on its
+// probe or followUp hides it on the follow-ups. Typing "no" or "idk" still
+// ends the follow-ups (the probe treats a reply that adds nothing as enough).
+function interviewNoSkip(step, isFollowUp) {
+  if (!step) return false;
+  if (!isFollowUp) return Boolean(step.noSkip);
+  return Boolean((step.followUp && step.followUp.noSkip) || (step.probe && step.probe.noSkip));
+}
+
 // Open questions use the chat's own text box (and its mic). followUp: one
 // friendly nudge when the first answer is very short.
 function renderInterviewText(step, isFollowUp) {
@@ -2259,13 +2269,16 @@ function renderInterviewText(step, isFollowUp) {
   const skipLabel = isFollowUp
     ? (step.followUp && step.followUp.skipLabel) || (step.probe && step.probe.skipLabel) || "That's it"
     : step.skipLabel || 'Skip';
+  const canSkip = !interviewNoSkip(step, isFollowUp);
   interviewTextStep = {
     step,
     isFollowUp,
-    placeholder: isFollowUp ? 'Add one more sentence, or leave it here' : 'Type your answer, or skip',
+    placeholder: !canSkip
+      ? 'Type your answer'
+      : (isFollowUp ? 'Add one more sentence, or leave it here' : 'Type your answer, or skip'),
   };
   const inputBar = $('.chat-input-bar');
-  if (inputBar) {
+  if (inputBar && canSkip) {
     const tools = interviewEl('div', { id: 'interview-text-tools', class: 'interview-text-tools' });
     const skip = interviewEl('button', { type: 'button', class: 'btn btn-tertiary btn-md', text: skipLabel });
     skip.addEventListener('click', () => finishInterviewText('', skipLabel));
@@ -6200,6 +6213,21 @@ function initNegativeScreen() {
   markHubSpotContactComplete('negative');
 }
 
+// Kevin 12/22: the portal never kept the review text, so nobody could look
+// back at what a customer posted. The completed notice now carries the final
+// draft for each platform they marked submitted (as edited on the review
+// screen), clipped so one long draft can't crowd out the rest.
+const NOTIFY_REVIEW_MAX_CHARS = 3000;
+function notifyReviewTexts() {
+  const out = {};
+  Object.keys(platformsPosted || {}).forEach((platform) => {
+    if (!platformsPosted[platform]) return;
+    const text = String((drafts || {})[platform] || '').trim();
+    if (text) out[platform] = text.slice(0, NOTIFY_REVIEW_MAX_CHARS);
+  });
+  return out;
+}
+
 async function sendLifecycleNotification(event) {
   if (isGuestOperatorSession()) return;
   if (!CONFIG.NOTIFY_URL || notificationsSent[event]) return;
@@ -6220,6 +6248,7 @@ async function sendLifecycleNotification(event) {
     ts: new Date().toISOString(),
     negative_flag: event === 'negative' ? negativeFlagData : null,
     video_testimonial: uploadedVideoMeta || null,
+    reviews: event === 'completed' ? notifyReviewTexts() : undefined,
     transcript: Array.isArray(chatHistory)
       ? chatHistory
           .filter((m) => m && m.content && String(m.content).trim())
