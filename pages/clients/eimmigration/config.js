@@ -28,8 +28,10 @@ window.CLIENT_CONFIG = {
   interview: {
     version: 3,
     // Ralph, 12/18: no thin answers. The opener and "change" each get up to
-    // three follow-ups from the probe, with "That's it" always there. This
-    // caps the whole visit at those six.
+    // three follow-ups from the probe. This caps the whole visit at those six.
+    // Kevin, 12/22: no Skip or "That's it" buttons (noSkip), they just answer.
+    // Typing "no" or "idk" still ends the follow-ups. Only the improve
+    // question keeps a button, since "Nothing to add" is a real answer there.
     maxExtraAsks: 6,
     writingMessage: "Thank you! Give me a few seconds to put your drafts together.",
     lowRating: {
@@ -52,8 +54,7 @@ window.CLIENT_CONFIG = {
         // about what's missing (before, now, or a detail), then reads each
         // reply, up to maxAsks follow-ups. If the agent fails or is slow on
         // the first one, answers under fallbackBelowWords get fallbackAsk.
-        // A skipped opener is not asked again.
-        id: "result", type: "text", skipLabel: "Skip",
+        id: "result", type: "text", noSkip: true,
         ask: "Thanks for helping other teams find the right immigration software. To start, tell me the story of why your team chose eimmigration and how it's going.",
         probe: {
           agent: "reputation-rocket-probe",
@@ -62,11 +63,11 @@ window.CLIENT_CONFIG = {
           fallbackAsk: "Thanks! Could you tell me a bit more? What was it like before, and what's different now?",
           timeoutMs: 7000,
           maxAsks: 3,
-          skipLabel: "That's it"
+          noSkip: true
         }
       },
       {
-        id: "orgType", type: "single", skip: true, ownWords: true, promptLabel: "Who they are",
+        id: "orgType", type: "single", ownWords: true, promptLabel: "Who they are",
         ask: "Thanks! Which best describes your organization?",
         options: [
           { id: "nonprofit", label: "Nonprofit immigration legal services", phrase: "a nonprofit immigration legal services team" },
@@ -77,7 +78,7 @@ window.CLIENT_CONFIG = {
         ]
       },
       {
-        id: "before", type: "single", skip: true, ownWords: true, promptLabel: "Used before",
+        id: "before", type: "single", ownWords: true, promptLabel: "Used before",
         ask: "What were you using before eimmigration?",
         options: [
           { id: "spreadsheets", label: "Spreadsheets or paper files", phrase: "spreadsheets or paper files" },
@@ -102,7 +103,7 @@ window.CLIENT_CONFIG = {
         ]
       },
       {
-        id: "fiveStar", type: "single", skip: true,
+        id: "fiveStar", type: "single",
         ask: "Would you be willing to publish your review as a 5-star rating?",
         options: [
           { id: "yes", label: "Yes" },
@@ -116,7 +117,7 @@ window.CLIENT_CONFIG = {
       {
         // Shuffled per visit so quick clickers don't all pick the first one
         // and end up with look-alike reviews. Not asked under 5 stars.
-        id: "difference", type: "single", skip: true, ownWords: true, shuffle: true,
+        id: "difference", type: "single", ownWords: true, shuffle: true,
         skipBelowRating: 5,
         promptLabel: "What got better",
         ask: "What's the biggest difference for your team since you switched?",
@@ -132,8 +133,8 @@ window.CLIENT_CONFIG = {
       },
       {
         // The typed half of the pick above. Its question follows the pick
-        // (askFromPick); own words, a skip or under 5 stars get the plain ask.
-        id: "change", type: "text", skipLabel: "Skip",
+        // (askFromPick); own words or under 5 stars get the plain ask.
+        id: "change", type: "text", noSkip: true,
         askFromPick: "difference",
         ask: "What has changed for your team since you switched? An example or a number helps.",
         askIf: [
@@ -147,11 +148,11 @@ window.CLIENT_CONFIG = {
           fallbackAsk: "Thanks! Could you share one example of that?",
           timeoutMs: 7000,
           maxAsks: 3,
-          skipLabel: "That's it"
+          noSkip: true
         }
       },
       {
-        id: "advice", type: "text", skipLabel: "Skip",
+        id: "advice", type: "text", noSkip: true,
         ask: "What would you tell a team like yours that's looking at eimmigration?"
       },
       {

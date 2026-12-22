@@ -109,12 +109,15 @@ test('eimmigration runs the V3 interview: the story first, then taps, the 5-star
   assert.match(probe.fallbackAsk, /\?$/);
   assert.ok(probe.timeoutMs > 0 && probe.timeoutMs <= 8000, 'a slow agent never stalls the chat (follow-up checks read more, so up to 8s)');
   assert.equal(probe.maxAsks, 3, 'Ralph 12/18: up to three follow-ups on the story');
-  assert.equal(probe.skipLabel, "That's it", 'they can always stop');
+  // Kevin 12/22: no Skip or "That's it", they just answer ("no" still ends it).
+  assert.equal(step('result').noSkip, true, 'no Skip on the story');
+  assert.equal(probe.noSkip, true, 'no "That\'s it" on the story follow-ups');
   assert.equal(cfg.maxExtraAsks, 6, 'three on the story plus three on change, no more');
   assert.match(step('orgType').ask, /which best describes your organization/i);
   const diff = step('difference');
   assert.equal(diff.type, 'single');
-  assert.ok(diff.shuffle && diff.skip && diff.ownWords);
+  assert.ok(diff.shuffle && diff.ownWords);
+  ['orgType', 'before', 'fiveStar', 'difference'].forEach((id) => assert.ok(!step(id).skip, `${id} has no Skip, they just tap`));
   assert.equal(diff.promptLabel, 'What got better', 'the writer already reads this label');
   assert.equal(diff.skipBelowRating, 5);
   assert.deepEqual(plain(diff.options.map((o) => o.id)), ['implementation', 'service', 'training', 'data']);
@@ -128,11 +131,14 @@ test('eimmigration runs the V3 interview: the story first, then taps, the 5-star
   assert.equal(change.followUp, undefined, 'the probe replaces the fixed nudge on change too');
   assert.equal(change.probe.agent, 'reputation-rocket-probe');
   assert.equal(change.probe.maxAsks, 3);
-  assert.equal(change.probe.skipLabel, "That's it");
+  assert.equal(change.noSkip, true);
+  assert.equal(change.probe.noSkip, true);
+  assert.equal(step('advice').noSkip, true);
   assert.match(change.probe.fallbackAsk, /\?$/);
   assert.ok(change.probe.timeoutMs > 0 && change.probe.timeoutMs <= 8000);
   ['advice', 'improve'].forEach((id) => assert.ok(!step(id).probe && !step(id).followUp, `${id} stays one-shot`));
-  assert.equal(step('improve').skipLabel, 'Nothing to add');
+  assert.equal(step('improve').skipLabel, 'Nothing to add', 'improve keeps its button: nothing is a real answer');
+  assert.ok(!step('improve').noSkip);
   assert.match(cfg.lowRating.saved, /reach out/);
   assert.match(cfg.lowRating.savedDeclined, /nothing will be posted/i);
   assert.doesNotMatch(cfg.lowRating.savedDeclined, /reach out/i);
@@ -661,4 +667,28 @@ test('thin answers: the fixed fallback only covers very short answers, and reloa
   const run = extractFunction('interviewRunProbe');
   assert.match(run, /prior\.length \? '' : interviewProbeFallback/);
   assert.match(run, /prior\.includes\(question\) \? ''/);
+});
+
+
+test('noSkip hides the button on the question or on its follow-ups only', () => {
+  const ctx = {};
+  vm.runInNewContext(`${extractFunction('interviewNoSkip')}; this.f = interviewNoSkip;`, ctx);
+  const f = ctx.f;
+  assert.equal(f({ noSkip: true }, false), true);
+  assert.equal(f({ noSkip: true }, true), false, 'a step-level noSkip leaves follow-ups alone');
+  assert.equal(f({ probe: { noSkip: true } }, true), true);
+  assert.equal(f({ followUp: { noSkip: true } }, true), true);
+  assert.equal(f({ probe: { noSkip: true } }, false), false);
+  assert.equal(f({ skipLabel: 'Skip' }, false), false, 'other clients keep their Skip');
+  assert.equal(f(null, false), false);
+});
+
+test('the completed notice carries the review text for submitted platforms only (falling back to the legacy draft)', () => {
+  const ctx = {
+    platformsPosted: { g2: true, gartner: false, trustpilot: true },
+    drafts: { g2: '  [FIELD: Review title]\nFast forms  ', gartner: 'not posted', trustpilot: '' },
+    reviewDraft: 'legacy draft',
+  };
+  vm.runInNewContext(`const NOTIFY_REVIEW_MAX_CHARS = 3000; ${extractFunction('notifyReviewTexts')}; this.out = notifyReviewTexts();`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.out)), { g2: '[FIELD: Review title]\nFast forms', trustpilot: 'legacy draft' });
 });

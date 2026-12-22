@@ -341,12 +341,54 @@ function buildSlackMessage(payload) {
             text: `*Video testimonial:*\n${videoLine}`,
           },
         },
+        ...formatReviewBlocks(payload.reviews),
         ...formatTranscriptBlocks(payload.transcript),
     ],
   };
 }
 
 const RATING_CHOICE_MAX_CHARS = 2500;
+
+const REVIEW_PLATFORM_NAMES = { g2: 'G2', gartner: 'Gartner', trustpilot: 'Trustpilot', hubspot: 'HubSpot', google: 'Google', capterra: 'Capterra' };
+
+/**
+ * The final review text for each platform the customer marked submitted, so
+ * the team can look back at what was posted. The portal sends it as
+ * { platform: text }. G2 and Gartner drafts carry [FIELD: question] markers;
+ * those become the field's question on its own line.
+ */
+function reviewEntries(reviews) {
+  if (!reviews || typeof reviews !== 'object' || Array.isArray(reviews)) return [];
+  return Object.entries(reviews)
+    .map(([platform, text]) => [String(platform || '').trim().toLowerCase(), String(text || '').trim()])
+    .filter(([platform, text]) => platform && text)
+    .slice(0, 8)
+    .map(([platform, text]) => ({
+      name: REVIEW_PLATFORM_NAMES[platform] || platform,
+      text: clipText(text, 2700),
+    }));
+}
+
+function formatReviewBlocks(reviews) {
+  const entries = reviewEntries(reviews);
+  if (!entries.length) return [];
+  const blocks = [{ type: 'divider' }, { type: 'section', text: { type: 'mrkdwn', text: '*Review text (as drafted on the review screen):*' } }];
+  entries.forEach(({ name, text }) => {
+    const body = escapeMrkdwn(text).replace(/\[FIELD:\s*([^\]]+?)\]/g, '_$1_');
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackBlockText(`*${escapeMrkdwn(name)}*\n${body}`) } });
+  });
+  return blocks;
+}
+
+function formatReviewText(reviews) {
+  const entries = reviewEntries(reviews);
+  if (!entries.length) return [];
+  const lines = ['', 'Review text (as drafted on the review screen):'];
+  entries.forEach(({ name, text }) => {
+    lines.push('', `${name}:`, text.replace(/\[FIELD:\s*([^\]]+?)\]/g, '$1'));
+  });
+  return lines;
+}
 
 const SUPPORT_FEEDBACK_CONTEXT =
   'The customer first rated 4 stars, then chose to leave a 5-star review and shared this so your team ' +
@@ -585,6 +627,7 @@ function buildCompletedEmailSubjectAndText(payload) {
     ...ratingChoiceLines(payload),
     '',
     `Video testimonial: ${videoLine}`,
+    ...formatReviewText(payload.reviews),
     '',
     'Survey responses / summary:',
     formatTranscriptText(payload.transcript),

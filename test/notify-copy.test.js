@@ -219,3 +219,37 @@ test('support feedback email carries the feedback and never the completed copy',
   assert.match(email.text, /Rating note: Rated 4, chose 5 after the 4-star prompt/);
   assert.doesNotMatch(email.text, /Session completed|Marked submitted/);
 });
+
+
+test('completed Slack and email include the review text with field markers turned into labels', () => {
+  const payload = {
+    event: 'completed',
+    client: 'Acme',
+    customer_name: 'Jane Doe',
+    posted: ['g2', 'trustpilot'],
+    rating: 5,
+    reviews: {
+      g2: '[FIELD: What do you like best about Acme?]\nForms take half the time <!channel>',
+      trustpilot: 'Way faster now\n\nWe were on spreadsheets.',
+      bogus: '',
+    },
+    transcript: [],
+  };
+  const message = notifyModule.buildSlackMessage(payload);
+  const all = JSON.stringify(message);
+  assert.match(all, /Review text/);
+  assert.match(all, /\*G2\*\\n_What do you like best about Acme\?_\\nForms take half the time/);
+  assert.match(all, /\*Trustpilot\*\\nWay faster now/);
+  assert.doesNotMatch(all, /\[FIELD:/);
+  assert.doesNotMatch(all, /<!channel>/);
+  const email = notifyModule.buildCompletedEmailSubjectAndText(payload);
+  assert.match(email.text, /G2:\nWhat do you like best about Acme\?\nForms take half the time/);
+  assert.match(email.text, /Trustpilot:\nWay faster now/);
+});
+
+test('completed Slack without review text looks the same as before', () => {
+  const message = notifyModule.buildSlackMessage({ event: 'completed', client: 'Acme', transcript: [] });
+  assert.doesNotMatch(JSON.stringify(message), /Review text/);
+  const bad = notifyModule.buildSlackMessage({ event: 'completed', client: 'Acme', reviews: ['x'], transcript: [] });
+  assert.doesNotMatch(JSON.stringify(bad), /Review text/);
+});
