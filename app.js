@@ -6222,7 +6222,7 @@ function notifyReviewTexts() {
   const out = {};
   Object.keys(platformsPosted || {}).forEach((platform) => {
     if (!platformsPosted[platform]) return;
-    const text = String((drafts || {})[platform] || '').trim();
+    const text = String((drafts || {})[platform] || reviewDraft || '').trim();
     if (text) out[platform] = text.slice(0, NOTIFY_REVIEW_MAX_CHARS);
   });
   return out;
