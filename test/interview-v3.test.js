@@ -683,11 +683,12 @@ test('noSkip hides the button on the question or on its follow-ups only', () => 
   assert.equal(f(null, false), false);
 });
 
-test('the completed notice carries the review text for submitted platforms only', () => {
+test('the completed notice carries the review text for submitted platforms only (falling back to the legacy draft)', () => {
   const ctx = {
     platformsPosted: { g2: true, gartner: false, trustpilot: true },
     drafts: { g2: '  [FIELD: Review title]\nFast forms  ', gartner: 'not posted', trustpilot: '' },
+    reviewDraft: 'legacy draft',
   };
   vm.runInNewContext(`const NOTIFY_REVIEW_MAX_CHARS = 3000; ${extractFunction('notifyReviewTexts')}; this.out = notifyReviewTexts();`, ctx);
-  assert.deepEqual(JSON.parse(JSON.stringify(ctx.out)), { g2: '[FIELD: Review title]\nFast forms' });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.out)), { g2: '[FIELD: Review title]\nFast forms', trustpilot: 'legacy draft' });
 });
